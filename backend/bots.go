@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -17,41 +16,49 @@ import (
 const closeDaysBefore = 5
 
 const botInterval = 15 * time.Minute
-const (
-	botMinPrice = 40
-	botMaxPrice = 60
-	botMaxFill  = 5
-)
 
+// countertrade keeps the teammate's complementary-contract strategy, but now
+// responds only to orders that have had a full minute to be cancelled.
 func countertrade(ctx context.Context, db *sql.DB, botUserID int64) error {
-	var waiting Order
-	err := db.QueryRowContext(ctx, `
-        SELECT o.market_id, o.side, o.action, o.price, o.remaining
-        FROM orders o
-        JOIN markets m ON m.id = o.market_id
-        WHERE o.user_id <> $1
-          AND o.remaining > 0
-          AND NOT o.cancelled
-          AND o.price BETWEEN $2 AND $3
-          AND m.status = 'open'
-          AND m.closes_at > clock_timestamp()
-        ORDER BY o.id
-        LIMIT 1
-    `, botUserID, botMinPrice, botMaxPrice).Scan(
-		&waiting.MarketID, &waiting.Side, &waiting.Action,
-		&waiting.Price, &waiting.Remaining,
-	)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil // No possible trades
-	}
+	rows, err := db.QueryContext(ctx, `
+  SELECT o.id, o.market_id, o.side, o.action, o.price, o.remaining
+  FROM orders o JOIN markets m ON m.id = o.market_id
+  JOIN users u ON u.id = o.user_id
+  WHERE o.user_id <> $1 AND NOT u.is_bot
+   AND o.remaining > 0 AND NOT o.cancelled
+   AND o.created_at <= clock_timestamp() - interval '1 minute'
+   AND m.status = 'open' AND m.closes_at > clock_timestamp()
+  ORDER BY o.id LIMIT 100`, botUserID)
 	if err != nil {
 		return err
 	}
+	var waiting []Order
+	for rows.Next() {
+		var o Order
+		if err := rows.Scan(&o.ID, &o.MarketID, &o.Side, &o.Action, &o.Price, &o.Remaining); err != nil {
+			rows.Close()
+			return err
+		}
+		waiting = append(waiting, o)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	var errs []error
+	for _, o := range waiting {
+		if _, err := PlaceOrder(ctx, db, botResponse(botUserID, o)); err != nil && !errors.Is(err, ErrMarketClosed) {
+			errs = append(errs, fmt.Errorf("countertrade order %d: %w", o.ID, err))
+		}
+	}
+	return errors.Join(errs...)
+}
 
-	side := waiting.Side
-	price := waiting.Price
+// A complementary buy creates the user's desired contract without shorting.
+// When the user sells, the bot buys that same outcome at the user's limit.
+func botResponse(botUserID int64, waiting Order) Order {
+	side, price := waiting.Side, waiting.Price
 	if waiting.Action == "buy" {
-		// Matches where sum = 1
 		if side == "yes" {
 			side = "no"
 		} else {
@@ -59,19 +66,12 @@ func countertrade(ctx context.Context, db *sql.DB, botUserID int64) error {
 		}
 		price = ContractPayout - price
 	}
-
-	_, err = PlaceOrder(ctx, db, Order{
-		UserID:       botUserID,
-		MarketID:     waiting.MarketID,
-		RequestID:    "countertrade-" + rand.Text(),
-		Side:         side,
-		Action:       "buy",
-		Price:        price,
-		Quantity:     min(waiting.Remaining, botMaxFill),
-		countertrade: true,
-	})
-	return err
+	return Order{UserID: botUserID, MarketID: waiting.MarketID,
+		RequestID: fmt.Sprintf("countertrade-%d-%d", waiting.ID, waiting.Remaining),
+		Side:      side, Action: "buy", Price: price, Quantity: waiting.Remaining,
+		countertrade: true, botTargetID: waiting.ID}
 }
+
 func suggest(ranks []int) (shift, yesPrice int) {
 	current := ranks[len(ranks)-1]
 	wins := 0
@@ -157,13 +157,42 @@ func CreateMarkets(ctx context.Context, db *sql.DB, chartDate string) (int, erro
 
 // RunBots calls botTick every botInterval until ctx is cancelled.
 func RunBots(ctx context.Context, db *sql.DB, botUserID int64) {
+	ticker := time.NewTicker(liquidityInterval)
+	defer ticker.Stop()
+	nextMarkets := time.Time{}
 	for {
-		runBotTick(ctx, db, botUserID)
+		if ctx.Err() != nil {
+			return
+		}
+		if time.Now().After(nextMarkets) {
+			runBotTick(ctx, db, 0)
+			nextMarkets = time.Now().Add(botInterval)
+		}
+		if botUserID > 0 {
+			runLiquidityTick(ctx, db, botUserID)
+		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(botInterval):
+		case <-ticker.C:
 		}
+	}
+}
+
+func runLiquidityTick(ctx context.Context, db *sql.DB, botUserID int64) {
+	defer func() {
+		if p := recover(); p != nil {
+			log.Printf("bots: liquidity panic: %v\n%s", p, debug.Stack())
+		}
+	}()
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if err := retireBotQuotes(ctx, db, botUserID); err != nil {
+		log.Printf("bots: retire quotes: %v", err)
+		return
+	}
+	if err := countertrade(ctx, db, botUserID); err != nil {
+		log.Printf("bots: countertrade: %v", err)
 	}
 }
 

@@ -38,7 +38,7 @@ func ProfileLeaderboard(ctx context.Context, db *sql.DB) ([]LeaderboardRow, erro
 			FROM positions p JOIN markets m ON m.id = p.market_id
 			GROUP BY p.user_id
 		) pos ON pos.user_id = u.id
-		WHERE u.id <> $1
+		WHERE u.id <> $1 AND NOT u.is_bot
 		ORDER BY total_pnl DESC, u.id ASC
 		LIMIT 10
 	`, liquidityBotUserID)
@@ -70,10 +70,10 @@ func Leaderboard(ctx context.Context, db *sql.DB, period string, groupID *int64)
 		FROM users u
 		LEFT JOIN (ledger_entries l JOIN markets m ON m.id = l.market_id AND m.status = 'resolved' AND ($1 = 0 OR m.chart_date >= current_date - $1::int))
 			ON l.user_id = u.id AND l.kind IN ('buy', 'sell', 'payout', 'refund')
-		WHERE CASE WHEN $2::bigint IS NULL THEN l.id IS NOT NULL
+		WHERE NOT u.is_bot AND u.id <> $3 AND CASE WHEN $2::bigint IS NULL THEN l.id IS NOT NULL
 			ELSE EXISTS (SELECT 1 FROM group_members g WHERE g.group_id = $2 AND g.user_id = u.id) END
 		GROUP BY u.id
-		ORDER BY 3 DESC, u.id`, days, groupID)
+		ORDER BY 3 DESC, u.id`, days, groupID, liquidityBotUserID)
 	if err != nil {
 		return nil, err
 	}

@@ -23,6 +23,7 @@ type Order struct {
 	Remaining    int64  `json:"remaining"`
 	Cancelled    bool   `json:"cancelled"`
 	countertrade bool
+	botTargetID  int64 // Restrict delayed bot fills to the eligible order selected.
 }
 
 func validateOrder(order Order) error {

@@ -17,6 +17,12 @@ const closeDaysBefore = 5
 
 const botInterval = 15 * time.Minute
 
+const (
+	botMinPrice = 40
+	botMaxPrice = 60
+	botMaxFill  = 5
+)
+
 // countertrade keeps the teammate's complementary-contract strategy, but now
 // responds only to orders that have had a full minute to be cancelled.
 func countertrade(ctx context.Context, db *sql.DB, botUserID int64) error {
@@ -26,9 +32,10 @@ func countertrade(ctx context.Context, db *sql.DB, botUserID int64) error {
   JOIN users u ON u.id = o.user_id
   WHERE o.user_id <> $1 AND NOT u.is_bot
    AND o.remaining > 0 AND NOT o.cancelled
+   AND o.price BETWEEN $2 AND $3
    AND o.created_at <= clock_timestamp() - interval '1 minute'
    AND m.status = 'open' AND m.closes_at > clock_timestamp()
-  ORDER BY o.id LIMIT 100`, botUserID)
+  ORDER BY o.id LIMIT 100`, botUserID, botMinPrice, botMaxPrice)
 	if err != nil {
 		return err
 	}
@@ -68,7 +75,7 @@ func botResponse(botUserID int64, waiting Order) Order {
 	}
 	return Order{UserID: botUserID, MarketID: waiting.MarketID,
 		RequestID: fmt.Sprintf("countertrade-%d-%d", waiting.ID, waiting.Remaining),
-		Side:      side, Action: "buy", Price: price, Quantity: waiting.Remaining,
+		Side:      side, Action: "buy", Price: price, Quantity: min(waiting.Remaining, botMaxFill),
 		countertrade: true, botTargetID: waiting.ID}
 }
 

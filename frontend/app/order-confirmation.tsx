@@ -50,9 +50,11 @@ export function OrderConfirmation({
         {(order.price * order.quantity).toLocaleString()} Music Notes
       </p>
       <p id="order-confirmation-timing" className="mt-4 text-[13px] leading-relaxed text-muted">
-        Your order will usually take around one minute to go through. You can
-        cancel any unfilled amount from Pending Orders while you wait. Another
-        trader may match it sooner; timing is not guaranteed.
+        {order.price >= 40 && order.price <= 60
+          ? "Your order will usually start filling after around one minute. The bot fills up to five contracts per order every five seconds."
+          : "The bot only fills orders priced from 40 to 60 Music Notes. At this price, your order will wait for another trader to match it."}{" "}
+        You can cancel any unfilled amount from Pending Orders while you wait.
+        Another trader may match it sooner; timing is not guaranteed.
       </p>
       <div className="mt-6 flex justify-end gap-3">
         <button

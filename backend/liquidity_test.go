@@ -19,7 +19,7 @@ func TestBotResponse(t *testing.T) {
 				if action == "buy" {
 					wantAction = "sell"
 				}
-				if quoteAction != wantAction || quotePrice != price || response.Quantity != 12 ||
+				if quoteAction != wantAction || quotePrice != price || response.Quantity != botMaxFill ||
 					response.botTargetID != 42 || !response.countertrade || response.UserID != 5 {
 					t.Fatalf("response to %+v = %+v (quote %s %d)", waiting, response, quoteAction, quotePrice)
 				}
@@ -67,23 +67,31 @@ func TestDelayedBotFills(t *testing.T) {
 	}
 	for _, side := range []string{"yes", "no"} {
 		market, _, _ := newMarket(t, db, 50, 1, 50)
-		bought := mustOrder(t, db, user, market, side, "buy", 39, 12)
+		bought := mustOrder(t, db, user, market, side, "buy", 40, 12)
 		tick()
 		remaining(bought, 12) // Fresh orders are not eligible.
 		age(bought.ID)
 		tick()
-		remaining(bought, 0) // No five-contract cap or 40-60 price restriction.
-		sold := mustOrder(t, db, user, market, side, "sell", 61, 12)
+		remaining(bought, 7)
+		tick()
+		remaining(bought, 2)
+		tick()
+		remaining(bought, 0)
+		sold := mustOrder(t, db, user, market, side, "sell", 60, 12)
 		tick()
 		remaining(sold, 12)
 		age(sold.ID)
 		tick()
+		remaining(sold, 7)
+		tick()
+		remaining(sold, 2)
+		tick()
 		remaining(sold, 0)
 	}
-	checkUser(t, db, user, StartingBalance+528, 528)
+	checkUser(t, db, user, StartingBalance+480, 480)
 	// Repeated cycles must not trade an already-filled order again.
 	tick()
-	checkUser(t, db, user, StartingBalance+528, 528)
+	checkUser(t, db, user, StartingBalance+480, 480)
 
 	market, _, _ := newMarket(t, db, 50, 1, 50)
 	cancelled := mustOrder(t, db, user, market, "yes", "buy", 50, 2)
@@ -165,5 +173,47 @@ func TestRetireStandingBotQuotes(t *testing.T) {
 	order := mustOrder(t, db, user, market, "no", "buy", 52, 3)
 	if order.Remaining != 3 {
 		t.Fatal("old bot quote filled a user order immediately")
+	}
+}
+
+func TestBotRejectsOutOfRangePrices(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+	bot := newUser(t, db)
+	for _, side := range []string{"yes", "no"} {
+		for _, action := range []string{"buy", "sell"} {
+			for _, price := range []int64{39, 61} {
+				user := newUser(t, db)
+				market, _, _ := newMarket(t, db, 50, 1, 50)
+				if action == "sell" {
+					if _, err := buyForTest(t, ctx, db, user, market, side, 2); err != nil {
+						t.Fatal(err)
+					}
+				}
+				waiting := mustOrder(t, db, user, market, side, action, price, 2)
+				if _, err := db.Exec(`UPDATE orders SET created_at=clock_timestamp()-interval '61 seconds' WHERE id=$1`, waiting.ID); err != nil {
+					t.Fatal(err)
+				}
+				if err := countertrade(ctx, db, bot); err != nil {
+					t.Fatal(err)
+				}
+				var responses int
+				if err := db.QueryRow(`SELECT count(*) FROM orders WHERE user_id=$1 AND market_id=$2`, bot, market).Scan(&responses); err != nil {
+					t.Fatal(err)
+				}
+				if responses != 0 {
+					t.Fatalf("bot responded to %s %s at %d", action, side, price)
+				}
+				// Matching must also enforce the bounds if a response is submitted directly.
+				waiting.Remaining = 2
+				response, err := PlaceOrder(ctx, db, botResponse(bot, waiting))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !response.Cancelled || response.Remaining != 2 {
+					t.Fatalf("matched out-of-range %s %s at %d: %+v", action, side, price, response)
+				}
+			}
+		}
 	}
 }

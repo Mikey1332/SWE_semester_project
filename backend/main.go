@@ -737,9 +737,14 @@ func main() {
 				log.Fatal("invalid LIQUIDITY_BOT_USER_ID")
 			}
 		} else {
-			log.Println("LIQUIDITY_BOT_USER_ID not set: countertrade bot disabled")
+			if err := db.QueryRowContext(ctx, `SELECT id FROM users WHERE firebase_uid = 'octave-system-liquidity' AND is_bot`).Scan(&botUserID); err != nil {
+				log.Fatalf("liquidity bot setup: %v", err)
+			}
 		}
 		liquidityBotUserID = botUserID
+		if err := retireBotQuotes(ctx, db, botUserID); err != nil {
+			log.Fatalf("retire standing bot quotes: %v", err)
+		}
 		go RunBots(ctx, db, botUserID)
 	} else {
 		log.Println("DATABASE_URL not set: sign-in and trading return 503 until it is set")

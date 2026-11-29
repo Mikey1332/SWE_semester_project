@@ -21,6 +21,7 @@ import {
   type UnfinishedOrder,
 } from "./order-retry";
 import OrderBook from "./order-book";
+import { OrderConfirmation } from "./order-confirmation";
 import {
   MARKET_FILTERS,
   MARKET_SORTS,
@@ -450,6 +451,11 @@ function TradingPage({
   const [leaderboardOpen, setLeaderboardOpen] = useState(false);
   const [orderMessage, setOrderMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [confirmation, setConfirmation] = useState<{
+    order: UnfinishedOrder;
+    title: string;
+    outcome: string;
+  } | null>(null);
   const [profile, setProfile] = useState(false);
 
   const fetchMarkets = useCallback(async () => {
@@ -596,6 +602,7 @@ function TradingPage({
     price <= 99;
 
   async function trade(action: TradeAction) {
+    if (busy || (confirmation && confirmation.order.user_id === user?.uid)) return;
     if (!selected) return;
     if (!user) {
       setAuthMode("signup");
@@ -616,7 +623,11 @@ function TradingPage({
       price: price,
       quantity: count,
     };
-    await submitOrder(order);
+    setConfirmation({
+      order,
+      title: selected.title,
+      outcome: sideLabel(selected.baseline_rank, side),
+    });
   }
 
   async function submitOrder(order: UnfinishedOrder) {
@@ -1609,6 +1620,18 @@ function TradingPage({
         </span>
       </footer>
       {user && <Tutorial key={user.uid} />}
+      {confirmation && user?.uid === confirmation.order.user_id && (
+        <OrderConfirmation
+          key={confirmation.order.request_id}
+          {...confirmation}
+          onCancel={() => setConfirmation(null)}
+          onConfirm={() => {
+            const order = confirmation.order;
+            setConfirmation(null);
+            void submitOrder(order);
+          }}
+        />
+      )}
     </div>
   );
 }

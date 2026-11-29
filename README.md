@@ -60,7 +60,13 @@ go mod download
 go run .
 ```
 
-Migrations run automatically on startup when `DATABASE_URL` is set. Open `http://localhost:8080/health` to verify `{"status":"ok"}`. Optionally set `LIQUIDITY_BOT_USER_ID` to enable the countertrade bot.
+Migrations run automatically on startup when `DATABASE_URL` is set. Open `http://localhost:8080/health` to verify `{"status":"ok"}`.
+
+Liquidity runs automatically using a system bot funded once with 10,000,000 virtual Music Notes. The bot checks every five seconds and fills remaining user orders only after they have been open for at least one minute, leaving time to cancel. For a user's buy it buys the complementary outcome at `100 - user price`; for a user's sell it buys the same outcome at the user's asking price. It fills up to five contracts per order per cycle, only for orders priced from 40 to 60 Music Notes (inclusive), using the normal order matching, balance, reservation and settlement rules. Bot responses target only the eligible order and cancel any unmatched remainder, so they cannot fill a newer order early. Previously seeded standing bot quotes are cancelled on startup.
+
+Other users can still match orders immediately; the one-minute delay applies to bots. Normally the bot starts filling an eligible unmatched order within 60-65 seconds; larger orders fill in batches of up to five on subsequent checks, provided the market remains open and the bot has enough funds. Each cycle handles up to 100 waiting orders; larger backlogs may take longer. Market creation and settlement still run every 15 minutes, starting immediately.
+
+Optionally set `LIQUIDITY_BOT_USER_ID` to use an existing funded ledger account instead. There are no automatic balance top-ups, and exhausted funding is logged. The system bot and the configured override account are excluded from player leaderboards.
 
 No Firebase service-account key is needed: the backend verifies Firebase ID tokens using the project ID and Google's public signing keys. First sign-in creates a user with 10,000 Music Notes.
 

@@ -23,9 +23,10 @@ func findMatchingOrder(ctx context.Context, tx *sql.Tx, order Order) (Order, err
 		FROM orders
 		WHERE market_id = $1 AND user_id <> $2
 		  AND remaining > 0 AND cancelled = false
+		  AND ($3::bigint = 0 OR (id = $3 AND created_at <= clock_timestamp() - interval '1 minute'))
 		ORDER BY id ASC
 		FOR UPDATE
-	`, order.MarketID, order.UserID)
+	`, order.MarketID, order.UserID, order.botTargetID)
 
 	if err != nil {
 		return Order{}, err

@@ -6,10 +6,10 @@ Users trade UP and DOWN contracts (or STAY and DOWN at #1) with virtual Music No
 
 ## Team
 
-- Luis Andre Blanco - Scrum Master and Developer
-- Jovon Alexis - Developer
-- Jack Harris — Project Manager
-- Michael Kroner — Developer
+- Luis Andre Blanco - Head of Backend
+- Jovon Alexis - Head of Frontend
+- Jack Harris — Project Manager and CEO
+- Michael Kroner — Scrum Master
 
 ## Stack and Structure
 

@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Image from "next/image";
 import type { User } from "firebase/auth";
 import {
@@ -45,6 +45,19 @@ import {
 import { Tutorial } from "./tutorial-dialog";
 import { ProfileView } from "./profile";
 import { LeaderboardView } from "./leaderboard";
+
+function subscribeToLocation(onChange: () => void) {
+  window.addEventListener("popstate", onChange);
+  return () => window.removeEventListener("popstate", onChange);
+}
+
+function hasGroupInvite() {
+  return new URLSearchParams(window.location.search).has("join");
+}
+
+function serverHasGroupInvite() {
+  return false;
+}
 
 type PendingOrder = {
   id: number;
@@ -443,11 +456,13 @@ function TradingPage({
   );
   const [info, setInfo] = useState(false);
   const [watchlist, setWatchlist] = useState(false);
-  const [groupsOpen, setGroupsOpen] = useState(
-    () =>
-      typeof window !== "undefined" &&
-      new URLSearchParams(window.location.search).has("join"),
+  const hasInvite = useSyncExternalStore(
+    subscribeToLocation,
+    hasGroupInvite,
+    serverHasGroupInvite,
   );
+  const [groupsOverride, setGroupsOpen] = useState<boolean | null>(null);
+  const groupsOpen = groupsOverride ?? hasInvite;
   const [leaderboardOpen, setLeaderboardOpen] = useState(false);
   const [orderMessage, setOrderMessage] = useState("");
   const [busy, setBusy] = useState(false);
